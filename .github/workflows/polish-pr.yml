@@ -1,8 +1,8 @@
 name: Polish PR
 
 on:
-  pull_request:
-    types: [labeled]
+  issue_comment:
+    types: [created]
 
 permissions: {}
 
@@ -13,13 +13,15 @@ defaults:
 jobs:
   check-permission:
     if: >-
-      github.event.label.name == 'polish' && github.event.pull_request.state == 'open' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.head_ref != github.event.repository.default_branch
+      github.event.issue.pull_request != null && github.event.issue.state == 'open' &&
+      contains(github.event.comment.body, '/polish')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      pull-requests: read
     outputs:
-      allowed: ${{ steps.check.outputs.allowed }}
+      head-sha: ${{ steps.pr.outputs.sha }}
+      head-ref: ${{ steps.pr.outputs.ref }}
     steps:
       - name: Check the requester's repository write access
         id: check
@@ -35,28 +37,21 @@ jobs:
             echo "Repository write access is required." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  prepare:
-    needs: check-permission
-    if: needs.check-permission.outputs.allowed == 'true' && (vars.AGENT || 'opencode') == 'opencode'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      issues: write
-    steps:
-      - name: Remove the polish label
+      - name: Get the PR branch if it can be updated
+        id: pr
+        if: steps.check.outputs.allowed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          label_url="repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels/polish"
-          # The label may already have been removed.
-          if ! error=$(gh api --method DELETE "$label_url" --silent 2>&1) && [[ "$error" != *"HTTP 404"* ]]; then
-            echo "$error" >&2
-            exit 1
-          fi
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+            jq -r '.head | select(.repo.full_name == env.GITHUB_REPOSITORY and .ref != env.DEFAULT_BRANCH)
+              | "sha=\(.sha)", "ref=\(.ref)"' >> "$GITHUB_OUTPUT"
 
   opencode-agent:
-    needs: prepare
+    needs: check-permission
+    if: needs.check-permission.outputs.head-sha != '' && (vars.AGENT || 'opencode') == 'opencode'
     runs-on: ubuntu-latest
     timeout-minutes: 70
     permissions:
@@ -70,7 +65,7 @@ jobs:
       - name: Check out the PR branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ needs.check-permission.outputs.head-sha }}
           persist-credentials: false
 
       - name: Set up OpenCode
@@ -86,15 +81,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ github.event.issue.number }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL || 'opencode-go/qwen3.8-flash' }}
           XDG_CONFIG_HOME: ${{ runner.temp }}/config
         run: |
           : "${OPENCODE_API_KEY:?Set the OPENCODE_API_KEY Actions secret.}"
 
-          opencode --standalone run --format json --model "$OPENCODE_MODEL" \
-            "Address outstanding feedback on PR #$PR_NUMBER. As a final check, run 'env -u GH_TOKEN -u OPENCODE_API_KEY bash .github/scripts/validate.sh'." |
+          jq -r '.comment.body' "$GITHUB_EVENT_PATH" |
+            opencode --standalone run --format json --model "$OPENCODE_MODEL" \
+              "Address outstanding feedback on PR #$PR_NUMBER. As a final check, run 'env -u GH_TOKEN -u OPENCODE_API_KEY bash .github/scripts/validate.sh'." |
             jq -ner '
               reduce inputs as $event ([];
                 if $event.type == "step_start" then []
@@ -123,7 +119,7 @@ jobs:
           retention-days: 3
 
   publish:
-    needs: opencode-agent
+    needs: [check-permission, opencode-agent]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -133,7 +129,7 @@ jobs:
       - name: Check out the same commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ needs.check-permission.outputs.head-sha }}
 
       - name: Download the patch
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -145,8 +141,8 @@ jobs:
       - name: Update the PR branch and post the report
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          WORK_BRANCH: ${{ github.head_ref }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          WORK_BRANCH: ${{ needs.check-permission.outputs.head-ref }}
           COMMENT: |-
             ${{ fromJSON(needs.opencode-agent.outputs.response) }}
 

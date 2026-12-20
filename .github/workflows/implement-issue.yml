@@ -2,7 +2,7 @@ name: Issue to PR
 
 on:
   issues:
-    types: [labeled]
+    types: [status_changed]
 
 permissions: {}
 
@@ -12,7 +12,7 @@ defaults:
 
 jobs:
   check-permission:
-    if: github.event.label.name == 'ready' && github.event.issue.state == 'open'
+    if: github.event.status.name == 'Todo' && github.event.issue.state == 'open'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -40,15 +40,13 @@ jobs:
     permissions:
       issues: write
     steps:
-      - name: Move the Issue to in-progress
+      - name: Set the issue status to In progress
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
-          gh issue edit "$ISSUE_NUMBER" \
-            --repo "$GITHUB_REPOSITORY" \
-            --remove-label ready \
-            --add-label in-progress
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" \
+            -H "X-GitHub-Api-Version: 2026-03-10" -f status="In progress" --silent
 
   opencode-agent:
     needs: prepare
@@ -122,6 +120,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      issues: write
       pull-requests: write
     steps:
       - name: Check out the same commit
