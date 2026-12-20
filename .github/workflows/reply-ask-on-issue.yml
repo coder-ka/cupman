@@ -1,6 +1,8 @@
 name: Ask on Issue
 
 on:
+  issues:
+    types: [opened]
   issue_comment:
     types: [created]
 
@@ -12,7 +14,10 @@ defaults:
 
 jobs:
   check-permission:
-    if: github.event.issue.pull_request == null && contains(github.event.comment.body, '/ask')
+    if: >-
+      (github.event_name == 'issues' && contains(github.event.issue.body, '/ask')) ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request == null &&
+       contains(github.event.comment.body, '/ask'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -70,7 +75,7 @@ jobs:
         run: |
           : "${OPENCODE_API_KEY:?Set the OPENCODE_API_KEY Actions secret.}"
 
-          jq -r '.comment.body' "$GITHUB_EVENT_PATH" |
+          jq -r '(.comment // .issue).body' "$GITHUB_EVENT_PATH" |
             opencode --standalone run --format json --model "$OPENCODE_MODEL" \
               "Answer the following question on Issue #$ISSUE_NUMBER." |
             jq -ner '
