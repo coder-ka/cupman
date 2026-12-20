@@ -1,0 +1,112 @@
+name: Ask on PR
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check-permission:
+    if: github.event.issue.pull_request != null && contains(github.event.comment.body, '/ask')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      allowed: ${{ steps.check.outputs.allowed }}
+    steps:
+      - name: Check the requester's repository write access
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTER: ${{ github.event.sender.login }}
+        run: |
+          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$REQUESTER/permission" --jq .permission)
+          if [[ "$permission" == admin || "$permission" == write ]]; then
+            echo "allowed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "allowed=false" >> "$GITHUB_OUTPUT"
+            echo "Repository write access is required." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  opencode-agent:
+    needs: check-permission
+    if: needs.check-permission.outputs.allowed == 'true' && (vars.AGENT || 'opencode') == 'opencode'
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      response: ${{ steps.agent.outputs.response }}
+    steps:
+      - name: Get the head commit of a same-repository PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+            jq -r '.head | select(.repo.full_name == env.GITHUB_REPOSITORY) | "sha=\(.sha)"' >> "$GITHUB_OUTPUT"
+
+      - name: Check out the PR branch
+        if: steps.pr.outputs.sha != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up OpenCode
+        if: steps.pr.outputs.sha != ''
+        run: |
+          npm install --prefix "$RUNNER_TEMP/opencode" --no-save --no-audit --no-fund @opencode/cli@2.5.1
+          echo "$RUNNER_TEMP/opencode/node_modules/.bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/config/opencode"
+          cp .github/opencode/ci.json "$RUNNER_TEMP/config/opencode/opencode.json"
+
+      - name: Answer the question
+        if: steps.pr.outputs.sha != ''
+        id: agent
+        timeout-minutes: 60
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL || 'opencode-go/qwen3.8-flash' }}
+          XDG_CONFIG_HOME: ${{ runner.temp }}/config
+        run: |
+          : "${OPENCODE_API_KEY:?Set the OPENCODE_API_KEY Actions secret.}"
+
+          jq -r '.comment.body' "$GITHUB_EVENT_PATH" |
+            opencode --standalone run --format json --model "$OPENCODE_MODEL" \
+              "Answer the following question on PR #$PR_NUMBER." |
+            jq -ner '
+              reduce inputs as $event ([];
+                if $event.type == "step_start" then []
+                elif $event.type == "text" then . + [$event.part.text]
+                elif $event.type == "error" then error($event.error.message)
+                else . end)
+              | join("\n\n") | select(length > 0) | "response=\(tojson)"
+            ' >> "$GITHUB_OUTPUT"
+
+  reply:
+    needs: opencode-agent
+    if: needs.opencode-agent.outputs.response != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Reply on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number }}
+          COMMENT: ${{ fromJSON(needs.opencode-agent.outputs.response) }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" \
+            -f body="$COMMENT" --jq .html_url

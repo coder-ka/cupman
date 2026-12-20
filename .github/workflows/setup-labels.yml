@@ -1,0 +1,35 @@
+name: Set up Issue labels
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  setup:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.created && github.ref_name == github.event.repository.default_branch)
+    concurrency: setup-issue-labels
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Create missing labels
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY/labels"
+          labels=$(gh api --paginate "$endpoint?per_page=100" --jq '.[].name')
+          if ! grep -Fxiq ready <<< "$labels"; then
+            gh api --method POST "$endpoint" -f name=ready -f color=0E8A16 --silent
+          fi
+          if ! grep -Fxiq in-progress <<< "$labels"; then
+            gh api --method POST "$endpoint" -f name=in-progress -f color=FBCA04 --silent
+          fi
+          if ! grep -Fxiq polish <<< "$labels"; then
+            gh api --method POST "$endpoint" -f name=polish -f color=8250DF --silent
+          fi
