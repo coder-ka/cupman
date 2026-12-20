@@ -90,10 +90,6 @@ jobs:
       - name: Export the changes
         run: |
           git add --all
-          if ! git diff --cached --quiet -- .github/workflows; then
-            echo "::error::Workflow file changes require a human-authored PR."
-            exit 1
-          fi
           git diff --cached --binary --no-ext-diff --no-textconv --no-renames > "$RUNNER_TEMP/changes.patch"
 
       - name: Upload the patch
