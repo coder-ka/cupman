@@ -152,7 +152,7 @@ jobs:
           if [[ -s "$patch" ]]; then
             git apply --index "$patch"
           fi
-          WORK_BRANCH="feature/issue-$ISSUE_NUMBER-$GITHUB_RUN_ID"
+          WORK_BRANCH="feature/issue-$ISSUE_NUMBER-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           message="$ISSUE_TITLE (#$ISSUE_NUMBER)"
           git -c user.name='github-actions[bot]' \
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
