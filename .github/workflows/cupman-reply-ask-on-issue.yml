@@ -60,7 +60,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/opencode" --no-save --no-audit --no-fund @opencode/cli@2.5.1
           echo "$RUNNER_TEMP/opencode/node_modules/.bin" >> "$GITHUB_PATH"
           mkdir -p "$RUNNER_TEMP/config/opencode"
-          cp .github/opencode/ci.json "$RUNNER_TEMP/config/opencode/opencode.json"
+          cp .cupman/opencode.json "$RUNNER_TEMP/config/opencode/opencode.json"
 
       - name: Answer the question
         id: agent

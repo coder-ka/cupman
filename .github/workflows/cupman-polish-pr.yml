@@ -60,7 +60,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/opencode" --no-save --no-audit --no-fund @opencode/cli@2.5.1
           echo "$RUNNER_TEMP/opencode/node_modules/.bin" >> "$GITHUB_PATH"
           mkdir -p "$RUNNER_TEMP/config/opencode"
-          cp .github/opencode/ci.json "$RUNNER_TEMP/config/opencode/opencode.json"
+          cp .cupman/opencode.json "$RUNNER_TEMP/config/opencode/opencode.json"
 
       - name: Address and validate PR feedback
         id: agent
@@ -77,7 +77,7 @@ jobs:
 
           jq -r '.review.body // ""' "$GITHUB_EVENT_PATH" |
             opencode --standalone run --format json --model "$OPENCODE_MODEL" \
-              "Address outstanding feedback on PR #$PR_NUMBER. As a final check, run 'env -u GH_TOKEN -u OPENCODE_API_KEY bash .github/scripts/validate.sh'." |
+              "Address outstanding feedback on PR #$PR_NUMBER. As a final check, run 'env -u GH_TOKEN -u OPENCODE_API_KEY bash .cupman/validate.sh'." |
             jq -ner '
               reduce inputs as $event ([];
                 if $event.type == "step_start" then []

@@ -15,4 +15,4 @@ jobs:
           persist-credentials: false
 
       # The merge commit's first parent is the base branch before the PR.
-      - run: bash .github/scripts/validate.sh HEAD^1
+      - run: bash .cupman/validate.sh HEAD^1
