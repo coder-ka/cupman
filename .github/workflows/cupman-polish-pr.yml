@@ -47,6 +47,7 @@ jobs:
       pull-requests: read
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-url: ${{ steps.upload.outputs.artifact-url }}
       response: ${{ steps.agent.outputs.response }}
     steps:
       - name: Check out the PR branch
@@ -145,3 +146,15 @@ jobs:
           echo "[Pull request]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
           gh api --method POST "$repo/issues/$PR_NUMBER/comments" \
             -f body="$COMMENT" --silent
+
+      - name: Link the patch when publishing fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          PATCH_URL: ${{ needs.opencode-agent.outputs.artifact-url }}
+        run: |
+          body="Publishing failed. [Download the patch]($PATCH_URL) (available for 3 days), unzip it, and run \`git apply --index changes.patch\`."
+          echo "$body" >> "$GITHUB_STEP_SUMMARY"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" \
+            -f body="$body" --silent
